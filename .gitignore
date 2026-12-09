@@ -1,0 +1,10 @@
+.gradle/
+.idea/
+*.iml
+build/
+out/
+logs/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal

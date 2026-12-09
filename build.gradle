@@ -1,0 +1,105 @@
+import java.nio.charset.Charset
+
+plugins {
+    id 'application'
+}
+
+repositories {
+    mavenCentral()
+}
+
+def javafxVersion = '17.0.21'
+def javafxPlatform = providers.gradleProperty('javafxPlatform').orElse('win').get()
+def launcherClass = 'ru.gradebook.Launcher'
+
+dependencies {
+    ['base', 'graphics', 'controls'].each { module ->
+        implementation("org.openjfx:javafx-${module}:${javafxVersion}:${javafxPlatform}") {
+            transitive = false
+        }
+    }
+    implementation 'org.xerial:sqlite-jdbc:3.53.0.0'
+    implementation 'org.apache.logging.log4j:log4j-api:2.25.4'
+    runtimeOnly 'org.apache.logging.log4j:log4j-core:2.25.4'
+    testImplementation platform('org.junit:junit-bom:5.14.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+sourceSets {
+    create('launcher')
+}
+
+application {
+    mainClass = launcherClass
+}
+
+// IntelliJ IDEA создаёт отдельную задачу JavaExec при запуске Launcher.main().
+tasks.withType(JavaExec).configureEach { launch ->
+    def appClasspath = objects.fileCollection()
+    doFirst {
+        if (launch.mainClass.orNull == launcherClass) {
+            def (javafxModules, appFiles) = launch.classpath.files.split { it.name.startsWith('javafx-') }
+            launch.classpath = appClasspath.from(appFiles)
+            launch.jvmArgs('--module-path', javafxModules.join(File.pathSeparator), '--add-modules', 'javafx.controls')
+            // Gradle считывает вывод дочернего процесса в своей кодировке.
+            launch.systemProperty('gradebook.consoleEncoding', Charset.defaultCharset().name())
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+// Загрузчик может найти JDK 17, когда команда java указывает на установленную Java 8.
+tasks.named('compileLauncherJava') {
+    options.release = 8
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+tasks.named('javadoc') {
+    source sourceSets.launcher.allJava
+    options.encoding = 'UTF-8'
+    options.docEncoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.memberLevel = JavadocMemberLevel.PRIVATE
+    options.addBooleanOption('Xdoclint:all,-missing', true)
+    options.addBooleanOption('notimestamp', true)
+}
+
+tasks.register('javadocZip', Zip) {
+    archiveFileName = 'StudentGradebook-Javadoc.zip'
+    destinationDirectory = layout.buildDirectory.dir('docs')
+    from tasks.named('javadoc')
+}
+
+tasks.named('jar') {
+    archiveFileName = 'StudentGradebook.jar'
+    manifest {
+        attributes 'Main-Class': 'ru.gradebook.bootstrap.JarLauncher'
+    }
+    from sourceSets.launcher.output
+    into('runtime') {
+        from configurations.runtimeClasspath
+    }
+}
+
+tasks.register('stageApp', Sync) {
+    description = 'Копирует самостоятельный JAR в build/app.'
+    into layout.buildDirectory.dir('app')
+    from tasks.named('jar')
+}
+
+tasks.named('assemble') { dependsOn tasks.named('stageApp') }
+tasks.named('build') { dependsOn tasks.named('javadocZip') }
